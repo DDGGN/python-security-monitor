@@ -1,61 +1,141 @@
-"""Небольшие проверки анализатора. Запуск: python -m unittest discover -s tests -v"""
-
+"""Тесты не отправляют запросы в сеть и не требуют секретов."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from monitor import analyze, load_kev, read_logs, save_results
+import requests
+import monitor
 
 
-class SecurityMonitorTests(unittest.TestCase):
-    def test_read_logs_ignores_empty_comments_and_bad_lines(self):
-        with tempfile.TemporaryDirectory() as folder:
-            logfile = Path(folder) / "sample.log"
-            logfile.write_text(
-                "# comment\n\n10.0.0.1 failed\n10.0.0.2 success CVE-2021-44228\n"
-                "not-an-ip failed\n10.0.0.1 WRONG\n10.0.0.1 failed UNKNOWN\n",
-                encoding="utf-8",
-            )
-            events, skipped = read_logs(logfile)
-            self.assertEqual(len(events), 2)
-            self.assertEqual(skipped, 3)
-            self.assertEqual(events[1]["cve"], "CVE-2021-44228")
+class MonitorTests(unittest.TestCase):
+    def setUp(self):
+        self.cves = ["CVE-2023-6548", "CVE-2021-44228", "CVE-2023-35671"]
+        self.events, self.skipped, self.ignored = monitor.read_suricata(
+            monitor.BASE_DIR / "logs" / "eve.json"
+        )
 
-    def test_suspicious_ip_and_cve_demo(self):
-        known, info = load_kev(demo=True)
-        events = [
-            {"ip": "10.0.0.1", "status": "failed", "cve": None},
-            {"ip": "10.0.0.1", "status": "failed", "cve": None},
-            {"ip": "10.0.0.1", "status": "failed", "cve": "CVE-2021-44228"},
-            {"ip": "10.0.0.2", "status": "success", "cve": None},
-        ]
-        report, ips, failures, successes = analyze(events, 0, known, info)
-        self.assertEqual(report["suspicious_ips"], ["10.0.0.1"])
-        self.assertEqual(report["failed_total"], 3)
-        self.assertEqual(report["success_total"], 1)
-        self.assertEqual(report["cve_checks"][0]["in_cisa_kev"], True)
-        self.assertEqual(len(report["alerts"]), 2)
-        self.assertEqual((ips, failures["10.0.0.1"], successes["10.0.0.2"]), (["10.0.0.1", "10.0.0.2"], 3, 1))
+    def test_suricata_parsing(self):
+        self.assertEqual(len(self.events), 19)
+        self.assertEqual(self.skipped, 1)
+        self.assertEqual(self.ignored, 2)
 
-    def test_offline_api_is_not_reported_as_safe(self):
-        events = [{"ip": "10.0.0.1", "status": "failed", "cve": "CVE-2021-44228"}]
-        info = {"status": "unavailable", "source": None, "version": None}
-        report, _, _, _ = analyze(events, 0, {}, info)
-        self.assertIsNone(report["cve_checks"][0]["in_cisa_kev"])
-        self.assertEqual(report["alerts"], [])
+    def test_traffic_analysis(self):
+        stats, alerts = monitor.analyze_traffic(self.events)
+        by_ip = {row["ip"]: row for row in stats}
+        self.assertEqual(by_ip["192.168.1.10"]["dns_requests"], 10)
+        self.assertEqual(by_ip["192.168.1.10"]["max_dns_per_minute"], 8)
+        self.assertEqual(
+            {row["ip"] for row in stats if row["suspicious"]},
+            {"192.168.1.10", "192.168.1.30"},
+        )
+        self.assertEqual(len(alerts), 2)
 
-    def test_creates_required_report_files(self):
-        events = [{"ip": "10.0.0.1", "status": "failed", "cve": None}]
-        info = {"status": "not_needed", "source": None, "version": None}
-        report, ips, failures, successes = analyze(events, 0, {}, info)
-        with tempfile.TemporaryDirectory() as folder:
-            output_dir = Path(folder) / "output"
-            save_results(report, ips, failures, successes, output_dir)
-            for name in ("report.json", "report.csv", "alerts.txt", "chart.png"):
-                self.assertTrue((output_dir / name).is_file(), name)
-            data = json.loads((output_dir / "report.json").read_text(encoding="utf-8"))
-            self.assertEqual(data["events_total"], 1)
+    @patch("monitor.requests.post")
+    def test_demo_vulners(self, post):
+        documents, status = monitor.load_vulners(self.cves, demo=True)
+        checks, alerts = monitor.analyze_vulnerabilities(self.cves, documents, status)
+        self.assertEqual(status, "demo")
+        self.assertEqual([row["status"] for row in checks],
+                         ["high", "high", "below_threshold"])
+        self.assertEqual(len(alerts), 2)
+        post.assert_not_called()
+
+    @patch.dict(os.environ, {"VULNERS_API_KEY": "test-only"}, clear=True)
+    @patch("monitor.requests.post")
+    def test_live_vulners_request(self, post):
+        response = Mock()
+        response.json.return_value = {
+            "result": "OK",
+            "data": {"documents": {
+                self.cves[0]: {"cvss": {"score": 8.1}},
+            }},
+        }
+        post.return_value = response
+        documents, status = monitor.load_vulners(self.cves)
+        self.assertEqual(status, "live")
+        self.assertEqual(monitor.get_cvss(documents[self.cves[0]])[0], 8.1)
+        post.assert_called_once_with(
+            monitor.VULNERS_URL, headers={"X-Api-Key": "test-only"},
+            json={"id": self.cves, "fields": ["id", "cvss", "cvss3"]},
+            timeout=15,
+        )
+        checks, alerts = monitor.analyze_vulnerabilities(self.cves, documents, status)
+        self.assertEqual(checks[1]["status"], "not_found")
+        self.assertEqual(len(alerts), 1)
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch("monitor.requests.post")
+    def test_missing_api_key(self, post):
+        documents, status = monitor.load_vulners(self.cves)
+        checks, alerts = monitor.analyze_vulnerabilities(self.cves, documents, status)
+        self.assertEqual(status, "not_configured")
+        self.assertTrue(all(row["status"] == "not_checked" for row in checks))
+        self.assertEqual(alerts, [])
+        post.assert_not_called()
+
+    @patch.dict(os.environ, {"VULNERS_API_KEY": "test-only"}, clear=True)
+    @patch("monitor.requests.post", side_effect=requests.Timeout)
+    def test_vulners_timeout(self, post):
+        self.assertEqual(monitor.load_vulners(self.cves), ({}, "unavailable"))
+
+    @patch.dict(os.environ, {"VULNERS_API_KEY": "test-only"}, clear=True)
+    @patch("monitor.requests.post")
+    def test_vulners_error_response(self, post):
+        post.return_value.json.return_value = {"result": "error", "data": {}}
+        self.assertEqual(monitor.load_vulners(self.cves), ({}, "invalid_response"))
+
+    @patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-only",
+                            "TELEGRAM_CHAT_ID": "123"}, clear=True)
+    @patch("monitor.requests.post")
+    def test_telegram_live_and_demo(self, post):
+        _, alerts = monitor.analyze_traffic(self.events)
+        self.assertEqual(monitor.notify(alerts, demo=True, send_telegram=True),
+                         "simulated")
+        post.assert_not_called()
+        post.return_value.json.return_value = {"ok": True}
+        self.assertEqual(monitor.notify(alerts, send_telegram=True), "sent")
+        self.assertTrue(post.call_args.args[0].endswith("/sendMessage"))
+        self.assertEqual(post.call_args.kwargs["json"]["chat_id"], "123")
+        self.assertIn("192.168.1.10", post.call_args.kwargs["json"]["text"])
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_telegram_missing_credentials(self):
+        _, alerts = monitor.analyze_traffic(self.events)
+        self.assertEqual(monitor.notify(alerts, send_telegram=True), "not_configured")
+
+    @patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-only",
+                            "TELEGRAM_CHAT_ID": "123"}, clear=True)
+    @patch("monitor.requests.post", side_effect=requests.Timeout)
+    def test_telegram_timeout(self, post):
+        _, alerts = monitor.analyze_traffic(self.events)
+        self.assertEqual(monitor.notify(alerts, send_telegram=True), "failed")
+
+    def test_report_files(self):
+        stats, alerts = monitor.analyze_traffic(self.events)
+        report = {"ip_stats": stats, "alerts": alerts, "vulnerabilities": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            monitor.save_results(report, out)
+            self.assertEqual(json.loads((out / "report.json").read_text()),
+                             report)
+            self.assertTrue((out / "chart.png").read_bytes().startswith(b"\x89PNG"))
+            self.assertTrue((out / "report.csv").is_file())
+            self.assertTrue((out / "vulnerabilities.csv").is_file())
+            self.assertTrue((out / "alerts.txt").is_file())
+
+    def test_empty_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "empty.json"
+            path.write_text("")
+            events, skipped, ignored = monitor.read_suricata(path)
+            stats, alerts = monitor.analyze_traffic(events)
+            self.assertEqual((stats, alerts, skipped, ignored), ([], [], 0, 0))
+            monitor.save_results({"ip_stats": stats, "alerts": alerts,
+                                  "vulnerabilities": []}, Path(tmp))
+            self.assertTrue((Path(tmp) / "chart.png").is_file())
 
 
 if __name__ == "__main__":

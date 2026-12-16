@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 .DS_Store
+.env
+.env.*
+!.env.example
+
+results_live/

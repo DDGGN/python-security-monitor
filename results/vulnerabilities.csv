@@ -1,0 +1,4 @@
+cve,cvss,cvss_version,status
+CVE-2023-6548,8.8,3.x,high
+CVE-2021-44228,10.0,3.x,high
+CVE-2023-35671,5.5,3.x,below_threshold

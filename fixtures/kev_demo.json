@@ -1,9 +1,0 @@
-{
-  "catalogVersion": "DEMO-1.0 (учебный пример, НЕ текущий каталог CISA)",
-  "vulnerabilities": [
-    {
-      "cveID": "CVE-2021-44228",
-      "vulnerabilityName": "Apache Log4j2 Remote Code Execution Vulnerability"
-    }
-  ]
-}

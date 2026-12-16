@@ -1,45 +1,104 @@
 {
-    "generated_at_utc": "2026-12-16T18:19:41+00:00",
-    "events_total": 11,
+  "suricata": {
+    "file": "eve.json",
+    "source": "synthetic_sample",
+    "analyzed_events": 19,
     "skipped_lines": 1,
-    "failed_total": 7,
-    "success_total": 4,
-    "threshold_failed_logins": 3,
-    "failed_by_ip": {
-        "192.168.1.10": 4,
-        "192.168.1.30": 2,
-        "192.168.1.20": 1
+    "ignored_events": 2
+  },
+  "vulners": {
+    "status": "demo",
+    "cvss_threshold": 7.0
+  },
+  "dns_threshold_per_minute": 5,
+  "ip_stats": [
+    {
+      "ip": "192.168.1.10",
+      "dns_requests": 10,
+      "max_dns_per_minute": 8,
+      "suricata_alerts": 0,
+      "serious_alerts": 0,
+      "suspicious": true
     },
-    "suspicious_ips": [
-        "192.168.1.10"
-    ],
-    "api": {
-        "status": "demo",
-        "source": "Локальный пример (НЕ живой API)",
-        "version": "DEMO-1.0 (учебный пример, НЕ текущий каталог CISA)"
+    {
+      "ip": "192.168.1.20",
+      "dns_requests": 3,
+      "max_dns_per_minute": 3,
+      "suricata_alerts": 1,
+      "serious_alerts": 0,
+      "suspicious": false
     },
-    "cve_checks": [
-        {
-            "cve": "CVE-2021-44228",
-            "in_cisa_kev": true,
-            "name": "Apache Log4j2 Remote Code Execution Vulnerability"
-        }
-    ],
-    "alerts": [
-        {
-            "type": "failed_logins",
-            "target": "192.168.1.10",
-            "severity": "medium",
-            "description": "Неудачных попыток входа: 4 (порог: 3)",
-            "recommendation": "Проверить журнал событий и при необходимости ограничить доступ к IP."
-        },
-        {
-            "type": "known_exploited_cve",
-            "target": "CVE-2021-44228",
-            "severity": "high",
-            "description": "CVE присутствует в каталоге эксплуатируемых уязвимостей CISA KEV",
-            "recommendation": "Проверить, есть ли уязвимое ПО, и установить обновление при необходимости."
-        }
-    ],
-    "reaction": "Предупреждения в консоли и alerts.txt, без автоматической блокировки."
+    {
+      "ip": "192.168.1.30",
+      "dns_requests": 1,
+      "max_dns_per_minute": 1,
+      "suricata_alerts": 1,
+      "serious_alerts": 1,
+      "suspicious": true
+    },
+    {
+      "ip": "192.168.1.40",
+      "dns_requests": 2,
+      "max_dns_per_minute": 2,
+      "suricata_alerts": 0,
+      "serious_alerts": 0,
+      "suspicious": false
+    },
+    {
+      "ip": "192.168.1.60",
+      "dns_requests": 1,
+      "max_dns_per_minute": 1,
+      "suricata_alerts": 0,
+      "serious_alerts": 0,
+      "suspicious": false
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "cve": "CVE-2023-6548",
+      "cvss": 8.8,
+      "cvss_version": "3.x",
+      "status": "high"
+    },
+    {
+      "cve": "CVE-2021-44228",
+      "cvss": 10.0,
+      "cvss_version": "3.x",
+      "status": "high"
+    },
+    {
+      "cve": "CVE-2023-35671",
+      "cvss": 5.5,
+      "cvss_version": "3.x",
+      "status": "below_threshold"
+    }
+  ],
+  "alerts": [
+    {
+      "type": "frequent_dns",
+      "target": "192.168.1.10",
+      "message": "До 8 DNS-запросов за минуту (порог 5)",
+      "reaction": "Проверить DNS-активность; имитация блокировки IP"
+    },
+    {
+      "type": "suricata_alert",
+      "target": "192.168.1.30",
+      "message": "Серьёзные события Suricata: 1 (DEMO Suspicious connection)",
+      "reaction": "Проверить предупреждения Suricata и источник трафика"
+    },
+    {
+      "type": "high_cvss",
+      "target": "CVE-2023-6548",
+      "message": "CVSS 8.8 (порог 7)",
+      "reaction": "Проверить установленное ПО и при необходимости обновить"
+    },
+    {
+      "type": "high_cvss",
+      "target": "CVE-2021-44228",
+      "message": "CVSS 10 (порог 7)",
+      "reaction": "Проверить установленное ПО и при необходимости обновить"
+    }
+  ],
+  "telegram_status": "simulated",
+  "automatic_blocking": false
 }
