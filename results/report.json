@@ -56,18 +56,21 @@
   "vulnerabilities": [
     {
       "cve": "CVE-2023-6548",
+      "source_id": "CVE-2023-6548",
       "cvss": 8.8,
       "cvss_version": "3.x",
       "status": "high"
     },
     {
       "cve": "CVE-2021-44228",
+      "source_id": "CVE-2021-44228",
       "cvss": 10.0,
       "cvss_version": "3.x",
       "status": "high"
     },
     {
       "cve": "CVE-2023-35671",
+      "source_id": "CVE-2023-35671",
       "cvss": 5.5,
       "cvss_version": "3.x",
       "status": "below_threshold"

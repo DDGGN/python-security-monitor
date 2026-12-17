@@ -10,7 +10,7 @@
 - `watchlist.json` — список идентификаторов CVE для проверки через Vulners.
 - `fixtures/vulners_demo.json` — **локальный учебный ответ**, имитирующий структуру ответа API. Это не выгрузка, полученная реальным запросом.
 
-Для получения сведений из Vulners используется HTTP-запрос через библиотеку `requests` с ключом в заголовке `X-Api-Key`.
+Для получения сведений из Vulners используется HTTP-запрос через библиотеку `requests` с ключом в заголовке `X-Api-Key`. Для каждого CVE также запрашивается запись `NVD:CVE-…`, доступная на бесплатной лицензии. Предпочитается оценка NVD, при её отсутствии проверяются обычный CVE и запись `CVELIST:CVE-…`. Поле `source_id` в отчёте показывает источник оценки; отсутствие оценки обозначается `score_missing`, а не нулевой серьёзностью.
 
 ## 2. Анализ
 
@@ -102,7 +102,7 @@ for name in ["VULNERS_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]:
 
 При успехе Vulners отчёт показывает `vulners.status = "live"`; при успешной отправке Telegram — `telegram_status = "sent"`. Без ключа статус Vulners — `not_configured`, при ошибке запроса — `unavailable` или `invalid_response`. Непроверенные CVE не считаются безопасными. Если Telegram не настроен или отправка не удалась, консольные предупреждения и отчёты всё равно сохраняются. Папка `results_live/` исключена из Git, чтобы случайно не публиковать реальные данные.
 
-Реальные ключи не приложены. Запросы с авторизацией и отправка Telegram проверены автоматическими тестами с подменой HTTP-ответов; сквозной сетевой запуск необходимо выполнить с собственными ключами.
+Реальные ключи не приложены. Запросы с авторизацией и отправка Telegram проверены 15 автоматическими тестами с подменой HTTP-ответов, включая формат бесплатной лицензии Vulners; сквозной сетевой запуск с собственными ключами позволяет дополнительно проверить внешние сервисы.
 
 ## 5. Результаты демонстрации
 
@@ -150,6 +150,6 @@ python -m unittest discover -s tests -v
 ## Документация
 
 - [Suricata: EVE JSON Format](https://docs.suricata.io/en/latest/output/eve/eve-json-format.html).
-- [Vulners: Search API, Full data by id](https://docs.vulners.com/docs/api/search/) и [формат ответов](https://docs.vulners.com/docs/api/openapi/).
+- [Vulners: Search API, Full data by id](https://docs.vulners.com/docs/api/search/) и [формат ответов](https://docs.vulners.com/docs/api/openapi/), [правила бесплатного доступа](https://vulners.com/blog/access_update_2025/).
 - [Telegram Bot API: sendMessage](https://core.telegram.org/bots/api#sendmessage).
 - [NVD: CVE-2021-44228](https://nvd.nist.gov/vuln/detail/CVE-2021-44228); пример CVE-2023-6548 приведён в документации Vulners; [CVE-2023-35671](https://www.tenable.com/cve/CVE-2023-35671). Баллы демонстрационного файла сохранены как учебные примеры, не как результат текущего API-запроса.

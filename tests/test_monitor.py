@@ -59,11 +59,53 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(monitor.get_cvss(documents[self.cves[0]])[0], 8.1)
         post.assert_called_once_with(
             monitor.VULNERS_URL, headers={"X-Api-Key": "test-only"},
-            json={"id": self.cves, "fields": ["id", "cvss", "cvss3"]},
+            json={"id": self.cves + ["NVD:" + cve for cve in self.cves],
+                  "fields": ["id", "cvss", "cvss3"]},
             timeout=15,
         )
         checks, alerts = monitor.analyze_vulnerabilities(self.cves, documents, status)
         self.assertEqual(checks[1]["status"], "not_found")
+        self.assertEqual(len(alerts), 1)
+
+    @patch.dict(os.environ, {"VULNERS_API_KEY": "test-only"}, clear=True)
+    @patch("monitor.requests.post")
+    def test_free_license_prefixed_ids(self, post):
+        cve = self.cves[1]
+        post.return_value.json.return_value = {
+            "result": "OK", "data": {"documents": {
+                "CVELIST:" + cve: {"id": "CVELIST:" + cve,
+                    "cvss": {"score": 0.0, "version": "NONE"}, "cvss3": {}},
+                "NVD:" + cve: {"id": "NVD:" + cve,
+                    "cvss": {"score": 10.0, "version": "3.1"},
+                    "cvss3": {"cvssV3": {"baseScore": 10.0, "version": "3.1"}}},
+            }},
+        }
+        documents, status = monitor.load_vulners([cve])
+        checks, alerts = monitor.analyze_vulnerabilities([cve], documents, status)
+        self.assertEqual(checks[0]["status"], "high")
+        self.assertEqual(checks[0]["source_id"], "NVD:" + cve)
+        self.assertEqual(checks[0]["cvss"], 10.0)
+        self.assertEqual(len(alerts), 1)
+
+    def test_unrated_cvelist_is_not_low_risk(self):
+        cve = self.cves[0]
+        documents = {"CVELIST:" + cve: {
+            "cvss": {"score": 0.0, "version": "NONE"}, "cvss3": {},
+        }}
+        checks, alerts = monitor.analyze_vulnerabilities([cve], documents, "live")
+        self.assertEqual(checks[0]["status"], "score_missing")
+        self.assertIsNone(checks[0]["cvss"])
+        self.assertEqual(alerts, [])
+
+    def test_fallback_to_valid_cvelist_cvss(self):
+        cve = self.cves[0]
+        documents = {
+            "NVD:" + cve: {"cvss": {"score": 0.0, "version": "NONE"}},
+            "CVELIST:" + cve: {"cvss3": {"score": 8.8, "version": "3.1"}},
+        }
+        checks, alerts = monitor.analyze_vulnerabilities([cve], documents, "live")
+        self.assertEqual(checks[0]["source_id"], "CVELIST:" + cve)
+        self.assertEqual(checks[0]["cvss"], 8.8)
         self.assertEqual(len(alerts), 1)
 
     @patch.dict(os.environ, {}, clear=True)

@@ -105,20 +105,26 @@ def analyze_traffic(events):
 
 def get_cvss(document):
     """Берёт CVSS v3 при наличии, иначе общее поле CVSS Vulners."""
-    try:
-        score = document["cvss3"]["cvssV3"]["baseScore"]
-        version = "3.x"
-    except (KeyError, TypeError):
+    for field in ("cvss3", "cvss"):
+        metric = document.get(field)
+        if not isinstance(metric, dict):
+            continue
+        # В NVD балл может находиться во вложенном объекте cvssV3.
+        if field == "cvss3":
+            metric = metric.get("cvssV3", metric)
+        if not isinstance(metric, dict):
+            continue
+        version = str(metric.get("version", "")).strip()
+        if version.upper() == "NONE":
+            # Vulners обозначает отсутствующую оценку значением 0 и версией NONE.
+            continue
         try:
-            score = document["cvss"]["score"]
-            version = "cvss (основной балл Vulners)"
-        except (KeyError, TypeError):
-            return None, None
-    try:
-        score = float(score)
-    except (TypeError, ValueError):
-        return None, None
-    return (score, version) if 0 <= score <= 10 else (None, None)
+            score = float(metric.get("baseScore", metric.get("score")))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= score <= 10:
+            return score, version or ("3.x" if field == "cvss3" else "cvss")
+    return None, None
 
 
 def load_vulners(cves, demo=False):
@@ -135,7 +141,8 @@ def load_vulners(cves, demo=False):
             response = requests.post(
                 VULNERS_URL,
                 headers={"X-Api-Key": key},
-                json={"id": cves, "fields": ["id", "cvss", "cvss3"]},
+                json={"id": cves + ["NVD:" + cve for cve in cves],
+                      "fields": ["id", "cvss", "cvss3"]},
                 timeout=15,
             )
             response.raise_for_status()
@@ -146,7 +153,7 @@ def load_vulners(cves, demo=False):
             return {}, "unavailable"
         status = "live"
 
-    # API v3 возвращает result + data; документы индексируются по CVE.
+    # API v3 возвращает result + data; ключи могут иметь префикс NVD: или CVELIST:.
     try:
         if payload["result"] != "OK":
             raise ValueError("Ошибка API")
@@ -165,8 +172,21 @@ def analyze_vulnerabilities(cves, documents, status):
     checks = []
     alerts = []
     for cve in cves:
-        document = documents.get(cve, {})
-        score, version = get_cvss(document)
+        document = {}
+        source_id = None
+        score, version = None, None
+        # На бесплатной лицензии обычный CVE может вернуться как CVELIST:CVE-...
+        # NVD запрашиваем явно, поскольку эта коллекция обычно содержит CVSS.
+        for candidate in ("NVD:" + cve, cve, "CVELIST:" + cve):
+            item = documents.get(candidate, {})
+            if not item:
+                continue
+            if not document:
+                document, source_id = item, candidate
+            score, version = get_cvss(item)
+            if score is not None:
+                document, source_id = item, candidate
+                break
         if status not in ("demo", "live"):
             state = "not_checked"
         elif not document:
@@ -182,7 +202,8 @@ def analyze_vulnerabilities(cves, documents, status):
             })
         else:
             state = "below_threshold"
-        checks.append({"cve": cve, "cvss": score, "cvss_version": version, "status": state})
+        checks.append({"cve": cve, "source_id": source_id, "cvss": score,
+                       "cvss_version": version, "status": state})
     return checks, alerts
 
 
@@ -237,7 +258,7 @@ def save_results(report, output):
     stats = pd.DataFrame(report["ip_stats"], columns=columns)
     stats.to_csv(output / "report.csv", index=False)
     pd.DataFrame(report["vulnerabilities"],
-                 columns=["cve", "cvss", "cvss_version", "status"]).to_csv(
+                 columns=["cve", "source_id", "cvss", "cvss_version", "status"]).to_csv(
         output / "vulnerabilities.csv", index=False)
     with (output / "alerts.txt").open("w", encoding="utf-8") as file:
         for alert in report["alerts"]:
